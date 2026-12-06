@@ -6,27 +6,24 @@ import '../services/expense_service.dart';
 import 'add_expense_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  final ExpenseService? expenseService;
-
-  const HomeScreen({super.key, this.expenseService});
+  const HomeScreen({super.key});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late final ExpenseService _expenseService;
-
-  @override
-  void initState() {
-    super.initState();
-    _expenseService = widget.expenseService ?? ExpenseService();
-    _loadExpenses();
-  }
+  final ExpenseService _expenseService = ExpenseService();
 
   List<Expense> _expenses = [];
   bool _isLoading = true;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadExpenses();
+  }
 
   Future<void> _loadExpenses() async {
     setState(() {
@@ -129,20 +126,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Map<String, double> _getCategoryTotals() {
-    final now = DateTime.now();
-    final totals = <String, double>{};
-
-    for (final expense in _expenses) {
-      if (expense.date.year == now.year && expense.date.month == now.month) {
-        totals[expense.category] =
-            (totals[expense.category] ?? 0) + expense.amount;
-      }
-    }
-
-    return totals;
-  }
-
   Future<void> _deleteExpense(Expense expense) async {
     if (expense.id == null) {
       return;
@@ -201,6 +184,259 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // ------------------------------------------------------------
+  // CHART DATA
+  // ------------------------------------------------------------
+
+  Map<int, double> _getDailySpending() {
+    final now = DateTime.now();
+
+    final Map<int, double> dailySpending = {};
+
+    for (int day = 1; day <= now.day; day++) {
+      dailySpending[day] = 0;
+    }
+
+    for (final expense in _expenses) {
+      if (expense.date.year == now.year &&
+          expense.date.month == now.month &&
+          expense.date.day <= now.day) {
+        dailySpending[expense.date.day] =
+            (dailySpending[expense.date.day] ?? 0) + expense.amount;
+      }
+    }
+
+    return dailySpending;
+  }
+
+  double _getChartMaxY(Map<int, double> dailySpending) {
+    if (dailySpending.isEmpty) {
+      return 100;
+    }
+
+    final maxValue = dailySpending.values.reduce(
+      (current, value) => value > current ? value : current,
+    );
+
+    if (maxValue <= 0) {
+      return 100;
+    }
+
+    final paddedMax = maxValue * 1.25;
+
+    if (paddedMax < 100) {
+      return 100;
+    }
+
+    return paddedMax;
+  }
+
+  Widget _buildSpendingChart() {
+    final dailySpending = _getDailySpending();
+
+    if (_expenses.isEmpty) {
+      return _buildEmptyChart();
+    }
+
+    final spots = dailySpending.entries.map((entry) {
+      return FlSpot(entry.key.toDouble(), entry.value);
+    }).toList();
+
+    final maxY = _getChartMaxY(dailySpending);
+    final currentDay = DateTime.now().day;
+
+    return Container(
+      width: double.infinity,
+      height: 260,
+      padding: const EdgeInsets.fromLTRB(12, 20, 20, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
+      ),
+      child: LineChart(
+        LineChartData(
+          minX: 1,
+          maxX: currentDay.toDouble(),
+          minY: 0,
+          maxY: maxY,
+
+          gridData: FlGridData(
+            show: true,
+            drawVerticalLine: false,
+            horizontalInterval: maxY / 4,
+            getDrawingHorizontalLine: (value) {
+              return FlLine(
+                color: Colors.grey.withValues(alpha: 0.12),
+                strokeWidth: 1,
+              );
+            },
+          ),
+
+          borderData: FlBorderData(show: false),
+
+          titlesData: FlTitlesData(
+            topTitles: const AxisTitles(
+              sideTitles: SideTitles(showTitles: false),
+            ),
+            rightTitles: const AxisTitles(
+              sideTitles: SideTitles(showTitles: false),
+            ),
+            leftTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 48,
+                interval: maxY / 4,
+                getTitlesWidget: (value, meta) {
+                  if (value == 0) {
+                    return const SizedBox.shrink();
+                  }
+
+                  return Text(
+                    _formatCompactAmount(value),
+                    style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+                  );
+                },
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 28,
+                interval: _getBottomTitleInterval(currentDay),
+                getTitlesWidget: (value, meta) {
+                  final day = value.toInt();
+
+                  if (day < 1 || day > currentDay) {
+                    return const SizedBox.shrink();
+                  }
+
+                  return Text(
+                    '$day',
+                    style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+                  );
+                },
+              ),
+            ),
+          ),
+
+          lineTouchData: LineTouchData(
+            enabled: true,
+            touchTooltipData: LineTouchTooltipData(
+              getTooltipColor: (_) => Colors.grey.shade900,
+              tooltipPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 8,
+              ),
+              getTooltipItems: (touchedSpots) {
+                return touchedSpots.map((spot) {
+                  return LineTooltipItem(
+                    'Day ${spot.x.toInt()}\n'
+                    '${_formatAmount(spot.y)}',
+                    const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  );
+                }).toList();
+              },
+            ),
+          ),
+
+          lineBarsData: [
+            LineChartBarData(
+              spots: spots,
+              isCurved: true,
+              curveSmoothness: 0.25,
+              preventCurveOverShooting: true,
+              barWidth: 3,
+              isStrokeCapRound: true,
+              color: Colors.indigo,
+              dotData: FlDotData(
+                show: true,
+                getDotPainter: (spot, percent, barData, index) {
+                  return FlDotCirclePainter(
+                    radius: 4,
+                    color: Colors.indigo,
+                    strokeWidth: 2,
+                    strokeColor: Colors.white,
+                  );
+                },
+              ),
+              belowBarData: BarAreaData(
+                show: true,
+                color: Colors.indigo.withValues(alpha: 0.10),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  double _getBottomTitleInterval(int currentDay) {
+    if (currentDay <= 7) {
+      return 1;
+    }
+
+    if (currentDay <= 15) {
+      return 3;
+    }
+
+    if (currentDay <= 25) {
+      return 5;
+    }
+
+    return 5;
+  }
+
+  String _formatCompactAmount(double amount) {
+    if (amount >= 100000) {
+      return '₹${(amount / 100000).toStringAsFixed(1)}L';
+    }
+
+    if (amount >= 1000) {
+      return '₹${(amount / 1000).toStringAsFixed(1)}K';
+    }
+
+    return '₹${amount.toStringAsFixed(0)}';
+  }
+
+  Widget _buildEmptyChart() {
+    return Container(
+      width: double.infinity,
+      height: 260,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.show_chart_rounded,
+              size: 54,
+              color: Colors.indigo.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Add expenses to see your spending chart',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------
+  // UI
+  // ------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -247,21 +483,31 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildTotalSpentCard(),
+
             const SizedBox(height: 20),
+
             _buildSummaryCards(),
+
             const SizedBox(height: 28),
+
             _buildSectionTitle(
               title: 'Spending Overview',
               actionLabel: 'This Month',
             ),
+
             const SizedBox(height: 12),
+
             _buildSpendingChart(),
+
             const SizedBox(height: 28),
+
             _buildSectionTitle(
               title: 'Recent Expenses',
               actionLabel: 'View All',
             ),
+
             const SizedBox(height: 12),
+
             _buildRecentExpenses(),
           ],
         ),
@@ -415,200 +661,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         TextButton(onPressed: () {}, child: Text(actionLabel)),
       ],
-    );
-  }
-
-  Widget _buildSpendingChart() {
-    final categoryTotals = _getCategoryTotals();
-
-    if (categoryTotals.isEmpty) {
-      return _buildEmptyChart();
-    }
-
-    final sortedCategories = categoryTotals.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    final maxValue = sortedCategories
-        .map((entry) => entry.value)
-        .reduce((a, b) => a > b ? a : b);
-
-    final chartMax = maxValue == 0 ? 100.0 : maxValue * 1.25;
-
-    return Container(
-      width: double.infinity,
-      height: 300,
-      padding: const EdgeInsets.fromLTRB(12, 24, 20, 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
-      ),
-      child: BarChart(
-        BarChartData(
-          maxY: chartMax,
-          alignment: BarChartAlignment.spaceAround,
-          gridData: FlGridData(
-            show: true,
-            drawVerticalLine: false,
-            horizontalInterval: _getGridInterval(chartMax),
-            getDrawingHorizontalLine: (value) {
-              return FlLine(
-                color: Colors.grey.withValues(alpha: 0.15),
-                strokeWidth: 1,
-              );
-            },
-          ),
-          borderData: FlBorderData(show: false),
-          titlesData: FlTitlesData(
-            topTitles: const AxisTitles(
-              sideTitles: SideTitles(showTitles: false),
-            ),
-            rightTitles: const AxisTitles(
-              sideTitles: SideTitles(showTitles: false),
-            ),
-            leftTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 46,
-                interval: _getGridInterval(chartMax),
-                getTitlesWidget: (value, meta) {
-                  return Text(
-                    '₹${_formatCompactAmount(value)}',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 10),
-                  );
-                },
-              ),
-            ),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 44,
-                getTitlesWidget: (value, meta) {
-                  final index = value.toInt();
-
-                  if (index < 0 || index >= sortedCategories.length) {
-                    return const SizedBox.shrink();
-                  }
-
-                  final category = sortedCategories[index].key;
-
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      category,
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.grey.shade700,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-          barTouchData: BarTouchData(
-            enabled: true,
-            touchTooltipData: BarTouchTooltipData(
-              getTooltipColor: (_) => Colors.indigo.shade700,
-              getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                final category = sortedCategories[group.x.toInt()].key;
-
-                return BarTooltipItem(
-                  '$category\n${_formatAmount(rod.toY)}',
-                  const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                );
-              },
-            ),
-          ),
-          barGroups: List.generate(sortedCategories.length, (index) {
-            final entry = sortedCategories[index];
-
-            return BarChartGroupData(
-              x: index,
-              barRods: [
-                BarChartRodData(
-                  toY: entry.value,
-                  width: 24,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(6),
-                  ),
-                  color: Colors.indigo,
-                ),
-              ],
-            );
-          }),
-        ),
-      ),
-    );
-  }
-
-  double _getGridInterval(double maxValue) {
-    if (maxValue <= 100) {
-      return 20;
-    }
-
-    if (maxValue <= 500) {
-      return 100;
-    }
-
-    if (maxValue <= 1000) {
-      return 200;
-    }
-
-    if (maxValue <= 5000) {
-      return 1000;
-    }
-
-    return maxValue / 5;
-  }
-
-  String _formatCompactAmount(double amount) {
-    if (amount >= 100000) {
-      return '${(amount / 100000).toStringAsFixed(1)}L';
-    }
-
-    if (amount >= 1000) {
-      return '${(amount / 1000).toStringAsFixed(1)}K';
-    }
-
-    return amount.toStringAsFixed(0);
-  }
-
-  Widget _buildEmptyChart() {
-    return Container(
-      width: double.infinity,
-      height: 220,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
-      ),
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.bar_chart_rounded,
-              size: 54,
-              color: Colors.indigo.withValues(alpha: 0.45),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Add expenses to see your spending chart',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
